@@ -24,6 +24,7 @@ use crate::application::{Application, Mode, StatusKind, keys};
 use crate::editor::Field;
 use crate::preview::{PreviewKind, Previews};
 use crate::style::{self, Chrome};
+use crate::theme::{TerminalRole, TerminalUse};
 
 const COLOURS_WIDTH: u16 = 32;
 
@@ -178,7 +179,8 @@ fn editor_lines(application: &Application, chrome: &Chrome, width: usize) -> Vec
     }
     let uses = application.theme().terminal_uses(name);
     let role = if !uses.is_empty() {
-        format!(" terminal: {}", uses.join(", "))
+        let labels: Vec<String> = uses.into_iter().map(terminal_use_label).collect();
+        format!(" terminal: {}", labels.join(", "))
     } else if name.is_derived() {
         " derived: D recomputes it".to_owned()
     } else {
@@ -186,6 +188,20 @@ fn editor_lines(application: &Application, chrome: &Chrome, width: usize) -> Vec
     };
     lines.push(Line::styled(role, chrome.dim()));
     lines
+}
+
+/// A short label for where the terminal uses a colour: `background`, `ansi 4`.
+fn terminal_use_label(terminal_use: TerminalUse) -> String {
+    let label = match terminal_use {
+        TerminalUse::Ansi(number) => return format!("ansi {number}"),
+        TerminalUse::Role(TerminalRole::Background) => "background",
+        TerminalUse::Role(TerminalRole::Foreground) => "foreground",
+        TerminalUse::Role(TerminalRole::Cursor) => "cursor",
+        TerminalUse::Role(TerminalRole::CursorText) => "cursor text",
+        TerminalUse::Role(TerminalRole::SelectionBackground) => "selection",
+        TerminalUse::Role(TerminalRole::SelectionForeground) => "selected text",
+    };
+    label.to_owned()
 }
 
 fn draw_editor(

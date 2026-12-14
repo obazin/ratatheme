@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::{GeneratedFile, Outcome};
 use crate::config::Paths;
-use crate::theme::Theme;
+use crate::theme::{TerminalRole, Theme};
 
 pub fn files(theme: &Theme, paths: &Paths) -> Vec<GeneratedFile> {
     vec![GeneratedFile {
@@ -26,20 +26,25 @@ pub fn apply(changed: bool) -> Outcome {
 pub fn render(theme: &Theme) -> String {
     let terminal = theme.terminal();
     let mut text = String::new();
-    for (slot, colour) in terminal.ansi.iter().enumerate() {
-        writeln!(text, "palette = {slot}={colour}").unwrap();
+    for (number, colour) in terminal.ansi.iter().enumerate() {
+        writeln!(text, "palette = {number}={colour}").unwrap();
     }
-    for (key, colour) in [
-        ("background", terminal.background),
-        ("foreground", terminal.foreground),
-        ("cursor-color", terminal.cursor),
-        ("cursor-text", terminal.cursor_text),
-        ("selection-background", terminal.selection_background),
-        ("selection-foreground", terminal.selection_foreground),
-    ] {
-        writeln!(text, "{key} = {colour}").unwrap();
+    for role in TerminalRole::ALL {
+        writeln!(text, "{} = {}", key(role), terminal.role(role)).unwrap();
     }
     text
+}
+
+/// Ghostty's configuration key for a terminal role.
+fn key(role: TerminalRole) -> &'static str {
+    match role {
+        TerminalRole::Background => "background",
+        TerminalRole::Foreground => "foreground",
+        TerminalRole::Cursor => "cursor-color",
+        TerminalRole::CursorText => "cursor-text",
+        TerminalRole::SelectionBackground => "selection-background",
+        TerminalRole::SelectionForeground => "selection-foreground",
+    }
 }
 
 #[cfg(test)]
