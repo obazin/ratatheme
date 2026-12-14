@@ -9,7 +9,7 @@ use ratatheme::application::Application;
 use ratatheme::config::Config;
 use ratatheme::preview::Previews;
 use ratatheme::store::Store;
-use ratatheme::targets::{self, SystemCommands, Target};
+use ratatheme::targets::{self, HostSystem, Target};
 use ratatheme::theme::Theme;
 use ratatui::crossterm::event::{self, Event};
 
@@ -102,14 +102,9 @@ fn run(arguments: Arguments) -> Result<ExitCode> {
             let mut failed = false;
             for theme in &chosen {
                 println!("{}", theme.name);
-                for report in targets::sync(theme, &config.paths, &targets, &SystemCommands) {
-                    match report.outcome {
-                        Ok(text) => println!("  {}: {text}", report.target.label()),
-                        Err(error) => {
-                            failed = true;
-                            println!("  {} failed: {error}", report.target.label());
-                        }
-                    }
+                for report in targets::sync(theme, &config.paths, &targets, &HostSystem) {
+                    failed |= report.outcome.is_err();
+                    println!("  {report}");
                 }
             }
             Ok(if failed {
@@ -145,7 +140,7 @@ fn choose(store: &Store, names: &[String]) -> Result<Vec<Theme>> {
 }
 
 fn edit(config: Config, themes: Vec<Theme>) -> Result<()> {
-    let mut application = Application::new(config, themes, Arc::new(SystemCommands));
+    let mut application = Application::new(config, themes, Arc::new(HostSystem));
     let mut previews = Previews::default();
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {

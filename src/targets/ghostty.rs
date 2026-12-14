@@ -2,8 +2,27 @@
 
 use std::fmt::Write as _;
 
+use super::{GeneratedFile, Outcome};
+use crate::config::Paths;
 use crate::theme::Theme;
 
+pub fn files(theme: &Theme, paths: &Paths) -> Vec<GeneratedFile> {
+    vec![GeneratedFile {
+        path: paths.ghostty_themes.join(&theme.name),
+        contents: render(theme),
+    }]
+}
+
+/// Ghostty cannot be told to reload from outside, so this only says what to do.
+pub fn apply(changed: bool) -> Outcome {
+    if changed {
+        Outcome::Applied("written; reload Ghostty's config to see it".to_owned())
+    } else {
+        Outcome::Unchanged
+    }
+}
+
+/// The theme file's contents.
 pub fn render(theme: &Theme) -> String {
     let terminal = theme.terminal();
     let mut text = String::new();

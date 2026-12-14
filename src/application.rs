@@ -11,7 +11,7 @@ use crate::editor::{Field, Form};
 use crate::palette::{ColourName, Palette};
 use crate::preview::PreviewKind;
 use crate::store::Store;
-use crate::targets::{self, Commands, TargetReport};
+use crate::targets::{self, System, TargetReport};
 use crate::theme::{Appearance, TerminalColours, Theme, slug};
 
 /// What the keyboard is doing.
@@ -86,7 +86,7 @@ struct Adjustment {
 pub struct Application {
     config: Config,
     store: Store,
-    commands: Arc<dyn Commands>,
+    system: Arc<dyn System>,
     themes: Vec<EditedTheme>,
     selected_theme: usize,
     selected_colour: ColourName,
@@ -112,7 +112,7 @@ fn step_sizes(channel: Channel) -> (f64, f64) {
 impl Application {
     /// Opens the store's themes; an empty store starts with an unsaved copy
     /// of Catppuccin Mocha.
-    pub fn new(config: Config, themes: Vec<Theme>, commands: Arc<dyn Commands>) -> Self {
+    pub fn new(config: Config, themes: Vec<Theme>, system: Arc<dyn System>) -> Self {
         let store = Store::new(&config.paths.store);
         let mut edited: Vec<EditedTheme> = themes.into_iter().map(EditedTheme::loaded).collect();
         let mut status = None;
@@ -134,7 +134,7 @@ impl Application {
         Self {
             config,
             store,
-            commands,
+            system,
             themes: edited,
             selected_theme: 0,
             selected_colour: ColourName::ALL[0],
@@ -491,11 +491,11 @@ impl Application {
         let theme = self.theme().clone();
         let paths = self.config.paths.clone();
         let targets = self.config.targets.clone();
-        let commands = Arc::clone(&self.commands);
+        let system = Arc::clone(&self.system);
         let (sender, receiver) = channel();
         std::thread::spawn(move || {
             // The receiver is gone only when the application has quit.
-            let _ = sender.send(targets::sync(&theme, &paths, &targets, commands.as_ref()));
+            let _ = sender.send(targets::sync(&theme, &paths, &targets, system.as_ref()));
         });
         self.set_status(
             StatusKind::Information,
@@ -542,10 +542,7 @@ impl Application {
                 let failed = reports.iter().any(|report| report.outcome.is_err());
                 let summary = reports
                     .iter()
-                    .map(|report| match &report.outcome {
-                        Ok(text) => format!("{}: {text}", report.target.label()),
-                        Err(error) => format!("{} failed: {error}", report.target.label()),
-                    })
+                    .map(ToString::to_string)
                     .collect::<Vec<_>>()
                     .join(" · ");
                 let kind = if failed {
@@ -580,7 +577,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::targets::tests::RecordedCommands;
+    use crate::targets::tests::RecordedSystem;
     use crate::theme::tests::antarctic_night;
 
     fn press(application: &mut Application, keys: &str) {
@@ -604,18 +601,18 @@ mod tests {
     struct Fixture {
         home: tempfile::TempDir,
         application: Application,
-        commands: Arc<RecordedCommands>,
+        system: Arc<RecordedSystem>,
     }
 
     fn fixture(themes: Vec<Theme>) -> Fixture {
         let home = tempfile::tempdir().unwrap();
         let config = Config::defaults(home.path());
-        let commands = Arc::new(RecordedCommands::default());
-        let application = Application::new(config, themes, commands.clone());
+        let system = Arc::new(RecordedSystem::default());
+        let application = Application::new(config, themes, system.clone());
         Fixture {
             home,
             application,
-            commands,
+            system,
         }
     }
 
@@ -781,7 +778,7 @@ mod tests {
         let Fixture {
             home,
             mut application,
-            commands,
+            system,
         } = fixture(vec![antarctic_night()]);
         press(&mut application, "Gl");
         press(&mut application, "s");
@@ -803,7 +800,7 @@ mod tests {
             .unwrap();
         assert_eq!(saved, [application.theme().clone()]);
         assert_eq!(
-            commands.calls.lock().unwrap().len(),
+            system.calls.lock().unwrap().len(),
             2,
             "rex import and bat cache"
         );

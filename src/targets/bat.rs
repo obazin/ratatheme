@@ -5,11 +5,32 @@
 //! `{{name/40}}` for one with an alpha byte, `{{mix first second 0.3}}` for a
 //! blend, and `{{theme-name}}`, `{{appearance}}`, `{{slug}}` and `{{uuid}}`.
 
+use anyhow::Result;
+
+use super::{GeneratedFile, Outcome, System};
+use crate::config::Paths;
 use crate::palette::ColourName;
 use crate::theme::Theme;
 
 const TEMPLATE: &str = include_str!("../../templates/catppuccin.tmTheme");
 
+pub fn files(theme: &Theme, paths: &Paths) -> Vec<GeneratedFile> {
+    vec![GeneratedFile {
+        path: paths.bat_themes.join(format!("{}.tmTheme", theme.name)),
+        contents: render(theme),
+    }]
+}
+
+/// Rebuilds bat's cache when the theme changed: bat reads themes only from it.
+pub fn apply(changed: bool, system: &dyn System) -> Result<Outcome> {
+    if !changed {
+        return Ok(Outcome::Unchanged);
+    }
+    system.run("bat", &["cache".to_owned(), "--build".to_owned()])?;
+    Ok(Outcome::Applied("cache rebuilt".to_owned()))
+}
+
+/// The theme file's contents.
 pub fn render(theme: &Theme) -> String {
     let mut output = String::with_capacity(TEMPLATE.len());
     let mut rest = TEMPLATE;

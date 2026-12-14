@@ -1,14 +1,17 @@
-//! The apps a theme is rendered for. Each target turns a theme into files,
-//! then applies them: it tells the running app to pick the change up.
+//! The apps a theme is rendered for. Each target module turns a theme into
+//! files, then applies them: it tells the running app to pick the change up.
+//! This module only dispatches to them and writes their files.
 //!
-//! Every program a target starts goes through [`Commands`], so tests can
-//! record the calls instead of running them.
+//! Everything a target reaches outside ratatheme's own files goes through
+//! [`System`], so tests can record it instead.
 
 mod bat;
 mod ghostty;
 mod neovim;
+mod rex;
 
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -36,8 +39,9 @@ pub struct GeneratedFile {
     pub contents: String,
 }
 
-/// Runs programs on behalf of the targets.
-pub trait Commands: Send + Sync {
+/// The outside world the targets reach: the programs they run and the
+/// running Neovim instances they reload.
+pub trait System: Send + Sync {
     /// Runs `program` and returns its standard output, or an error carrying
     /// its standard error when it fails.
     fn run(&self, program: &str, arguments: &[String]) -> Result<String>;
@@ -46,10 +50,10 @@ pub trait Commands: Send + Sync {
     fn neovim_sockets(&self) -> Vec<PathBuf>;
 }
 
-/// [`Commands`] that start real processes.
-pub struct SystemCommands;
+/// The [`System`] ratatheme runs on: real processes and sockets.
+pub struct HostSystem;
 
-impl Commands for SystemCommands {
+impl System for HostSystem {
     fn run(&self, program: &str, arguments: &[String]) -> Result<String> {
         let output = Command::new(program)
             .args(arguments)
@@ -63,36 +67,36 @@ impl Commands for SystemCommands {
     }
 
     fn neovim_sockets(&self) -> Vec<PathBuf> {
-        let mut directories: Vec<PathBuf> = ["TMPDIR", "XDG_RUNTIME_DIR"]
-            .into_iter()
-            .filter_map(std::env::var_os)
-            .map(PathBuf::from)
-            .collect();
-        directories.push(std::env::temp_dir());
-        // A Nix dev shell points TMPDIR at its own folder, while Neovim
-        // started outside it listens in the per-user one macOS assigns.
-        if cfg!(target_os = "macos")
-            && let Ok(output) = self.run("getconf", &["DARWIN_USER_TEMP_DIR".to_owned()])
-        {
-            directories.push(PathBuf::from(output.trim()));
-        }
-        // `/var/folders/…/T/` and `/var/folders/…/T` are the same folder.
-        for directory in &mut directories {
-            *directory = directory.components().collect();
-        }
-        directories.sort();
-        directories.dedup();
-        let user = std::env::var("USER").unwrap_or_default();
-        neovim::sockets(&directories, &user)
+        neovim::running_sockets(self)
     }
+}
+
+/// What applying a target's files did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The files were already up to date, so nothing was applied.
+    Unchanged,
+    /// A short summary of what applying them did.
+    Applied(String),
 }
 
 /// What one target's sync did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TargetReport {
     pub target: Target,
-    /// A short summary, or why it failed.
-    pub outcome: Result<String, String>,
+    /// What it did, or why it failed.
+    pub outcome: Result<Outcome, String>,
+}
+
+impl fmt::Display for TargetReport {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = self.target.label();
+        match &self.outcome {
+            Ok(Outcome::Unchanged) => write!(formatter, "{label}: unchanged"),
+            Ok(Outcome::Applied(summary)) => write!(formatter, "{label}: {summary}"),
+            Err(error) => write!(formatter, "{label} failed: {error}"),
+        }
+    }
 }
 
 impl Target {
@@ -107,80 +111,51 @@ impl Target {
         }
     }
 
-    pub fn render(self, theme: &Theme, paths: &Paths) -> Vec<GeneratedFile> {
+    pub fn files(self, theme: &Theme, paths: &Paths) -> Vec<GeneratedFile> {
         match self {
-            Self::Rex => vec![GeneratedFile {
-                path: paths.rex_themes.join(&theme.name),
-                contents: ghostty::render(theme),
-            }],
-            Self::Ghostty => vec![GeneratedFile {
-                path: paths.ghostty_themes.join(&theme.name),
-                contents: ghostty::render(theme),
-            }],
-            Self::Neovim => neovim::render(theme, &paths.neovim_config),
-            Self::Bat => vec![GeneratedFile {
-                path: paths.bat_themes.join(format!("{}.tmTheme", theme.name)),
-                contents: bat::render(theme),
-            }],
+            Self::Rex => rex::files(theme, paths),
+            Self::Ghostty => ghostty::files(theme, paths),
+            Self::Neovim => neovim::files(theme, paths),
+            Self::Bat => bat::files(theme, paths),
         }
     }
 
-    /// Tells the running app about the files [`Target::render`] wrote.
+    /// Tells the running app about the files [`Target::files`] wrote.
     /// `changed` says whether any of them changed.
     fn apply(
         self,
         theme: &Theme,
         paths: &Paths,
         changed: bool,
-        commands: &dyn Commands,
-    ) -> Result<String> {
+        system: &dyn System,
+    ) -> Result<Outcome> {
         match self {
-            Self::Rex => {
-                if !changed {
-                    return Ok("unchanged".to_owned());
-                }
-                let file = paths.rex_themes.join(&theme.name);
-                commands.run("rex", &rex_import_arguments(&file))?;
-                Ok("imported".to_owned())
-            }
-            Self::Ghostty => Ok(if changed {
-                "written; reload Ghostty's config to see it".to_owned()
-            } else {
-                "unchanged".to_owned()
-            }),
-            Self::Neovim => neovim::apply(theme, commands),
-            Self::Bat => {
-                if !changed {
-                    return Ok("unchanged".to_owned());
-                }
-                commands.run("bat", &["cache".to_owned(), "--build".to_owned()])?;
-                Ok("cache rebuilt".to_owned())
-            }
+            Self::Rex => rex::apply(theme, paths, changed, system),
+            Self::Ghostty => Ok(ghostty::apply(changed)),
+            Self::Neovim => neovim::apply(theme, system),
+            Self::Bat => bat::apply(changed, system),
         }
     }
 
     /// Writes the target's files, then applies them.
-    pub fn sync(self, theme: &Theme, paths: &Paths, commands: &dyn Commands) -> TargetReport {
-        let outcome = (|| {
-            let mut changed = false;
-            for file in self.render(theme, paths) {
-                changed |= write_atomically(&file.path, &file.contents)?;
-            }
-            self.apply(theme, paths, changed, commands)
-        })();
+    pub fn sync(self, theme: &Theme, paths: &Paths, system: &dyn System) -> TargetReport {
+        let outcome = self
+            .write_files(theme, paths)
+            .and_then(|changed| self.apply(theme, paths, changed, system));
         TargetReport {
             target: self,
             outcome: outcome.map_err(|error| format!("{error:#}")),
         }
     }
-}
 
-fn rex_import_arguments(file: &Path) -> Vec<String> {
-    vec![
-        "do".to_owned(),
-        "client.theme.import".to_owned(),
-        format!("path={}", file.display()),
-    ]
+    /// Writes the target's files; true if any of them changed.
+    fn write_files(self, theme: &Theme, paths: &Paths) -> Result<bool> {
+        let mut changed = false;
+        for file in self.files(theme, paths) {
+            changed |= write_atomically(&file.path, &file.contents)?;
+        }
+        Ok(changed)
+    }
 }
 
 /// Syncs `theme` to every target in `targets`, in order.
@@ -188,11 +163,11 @@ pub fn sync(
     theme: &Theme,
     paths: &Paths,
     targets: &[Target],
-    commands: &dyn Commands,
+    system: &dyn System,
 ) -> Vec<TargetReport> {
     targets
         .iter()
-        .map(|target| target.sync(theme, paths, commands))
+        .map(|target| target.sync(theme, paths, system))
         .collect()
 }
 
@@ -206,13 +181,13 @@ pub(crate) mod tests {
 
     /// Records every command and answers Neovim's with `neovim_answer`.
     #[derive(Default)]
-    pub(crate) struct RecordedCommands {
+    pub(crate) struct RecordedSystem {
         pub(crate) calls: Mutex<Vec<String>>,
         pub(crate) sockets: Vec<PathBuf>,
         pub(crate) neovim_answer: String,
     }
 
-    impl Commands for RecordedCommands {
+    impl System for RecordedSystem {
         fn run(&self, program: &str, arguments: &[String]) -> Result<String> {
             self.calls
                 .lock()
@@ -237,55 +212,44 @@ pub(crate) mod tests {
         let home = tempfile::tempdir().unwrap();
         let paths = Config::defaults(home.path()).paths;
         let theme = antarctic_night();
-        let commands = RecordedCommands::default();
+        let system = RecordedSystem::default();
 
-        let reports = sync(&theme, &paths, &Target::ALL, &commands);
-        let outcomes: Vec<_> = reports
-            .iter()
-            .map(|report| report.outcome.clone())
-            .collect();
+        let reports = sync(&theme, &paths, &Target::ALL, &system);
+        let summaries: Vec<String> = reports.iter().map(ToString::to_string).collect();
         assert_eq!(
-            outcomes,
+            summaries,
             [
-                Ok("imported".to_owned()),
-                Ok("written; reload Ghostty's config to see it".to_owned()),
-                Ok("no running Neovim".to_owned()),
-                Ok("cache rebuilt".to_owned()),
+                "Rex: imported",
+                "Ghostty: written; reload Ghostty's config to see it",
+                "Neovim: no running Neovim",
+                "bat: cache rebuilt",
             ]
         );
         let rex_file = home.path().join(".config/rex/themes/Antarctic Night");
         assert_eq!(
-            *commands.calls.lock().unwrap(),
+            *system.calls.lock().unwrap(),
             [
                 format!("rex do client.theme.import path={}", rex_file.display()),
                 "bat cache --build".to_owned()
             ]
         );
-        assert!(
-            home.path()
-                .join(".config/ghostty/themes/Antarctic Night")
-                .exists()
-        );
-        assert!(
-            home.path()
-                .join(".config/bat/themes/Antarctic Night.tmTheme")
-                .exists()
-        );
-        assert!(
-            home.path()
-                .join(".config/nvim/lua/custom/antarctic-night.lua")
-                .exists()
-        );
+        for written in [
+            ".config/ghostty/themes/Antarctic Night",
+            ".config/bat/themes/Antarctic Night.tmTheme",
+            ".config/nvim/lua/custom/antarctic-night.lua",
+        ] {
+            assert!(home.path().join(written).exists(), "{written}");
+        }
 
-        commands.calls.lock().unwrap().clear();
-        let again = sync(&theme, &paths, &Target::ALL, &commands);
+        system.calls.lock().unwrap().clear();
+        let again = sync(&theme, &paths, &Target::ALL, &system);
         assert!(
             again
                 .iter()
                 .filter(|report| report.target != Target::Neovim)
-                .all(|report| report.outcome == Ok("unchanged".to_owned()))
+                .all(|report| report.outcome == Ok(Outcome::Unchanged))
         );
-        assert!(commands.calls.lock().unwrap().is_empty());
+        assert!(system.calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -299,13 +263,13 @@ pub(crate) mod tests {
             &antarctic_night(),
             &paths,
             &[Target::Ghostty, Target::Bat],
-            &RecordedCommands::default(),
+            &RecordedSystem::default(),
         );
         assert!(reports[0].outcome.is_ok());
+        let failure = reports[1].to_string();
         assert!(
-            reports[1].outcome.as_ref().unwrap_err().contains("blocker"),
-            "{:?}",
-            reports[1]
+            failure.starts_with("bat failed:") && failure.contains("blocker"),
+            "{failure}"
         );
     }
 }

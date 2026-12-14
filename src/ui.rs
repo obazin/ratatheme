@@ -305,7 +305,7 @@ mod tests {
 
     use super::*;
     use crate::config::Config;
-    use crate::targets::tests::RecordedCommands;
+    use crate::targets::tests::RecordedSystem;
     use crate::theme::tests::antarctic_night;
 
     fn screen_sized(
@@ -339,7 +339,7 @@ mod tests {
         let application = Application::new(
             Config::defaults(home.path()),
             vec![antarctic_night()],
-            Arc::new(RecordedCommands::default()),
+            Arc::new(RecordedSystem::default()),
         );
         let mut previews = Previews::default();
         for (width, height) in [(80, 24), (64, 24)] {
@@ -364,7 +364,7 @@ mod tests {
         let mut application = Application::new(
             Config::defaults(home.path()),
             vec![antarctic_night()],
-            Arc::new(RecordedCommands::default()),
+            Arc::new(RecordedSystem::default()),
         );
         let mut previews = Previews::default();
         let text = screen(&application, &mut previews);
