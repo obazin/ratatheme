@@ -20,7 +20,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
 
-use crate::application::{Application, Mode, StatusKind};
+use crate::application::{Application, Mode, StatusKind, keys};
 use crate::editor::Field;
 use crate::preview::{PreviewKind, Previews};
 use crate::style::{self, Chrome};
@@ -253,36 +253,12 @@ fn draw_status(frame: &mut Frame, area: Rect, application: &Application, chrome:
 }
 
 fn draw_keys(frame: &mut Frame, area: Rect, application: &Application, chrome: &Chrome) {
-    let keys: &[(&str, &str)] = match application.mode() {
-        Mode::Edit(_) => &[
-            ("tab ↓", "next field"),
-            ("shift-tab ↑", "previous field"),
-            ("enter", "apply"),
-            ("esc", "cancel"),
-        ],
-        Mode::NewTheme(_) => &[("enter", "create"), ("esc", "cancel")],
-        Mode::ConfirmQuit => &[("q", "quit anyway"), ("any key", "stay")],
-        Mode::Normal => &[
-            ("j/k", "colour"),
-            ("h/l H/L", "adjust"),
-            ("tab", "L/C/H"),
-            ("⏎ e", "edit"),
-            ("[ ]", "theme"),
-            ("1-3", "preview"),
-            ("D", "derive"),
-            ("u", "undo"),
-            ("w", "save"),
-            ("s", "sync"),
-            ("n", "new"),
-            ("q", "quit"),
-        ],
-    };
-    let spans: Vec<Span> = keys
-        .iter()
-        .flat_map(|(key, action)| {
+    let spans: Vec<Span> = keys::hints(application.mode())
+        .into_iter()
+        .flat_map(|hint| {
             [
-                Span::styled(format!(" {key}"), chrome.key()),
-                Span::styled(format!(" {action}"), chrome.dim()),
+                Span::styled(format!(" {}", hint.keys), chrome.key()),
+                Span::styled(format!(" {}", hint.description), chrome.dim()),
             ]
         })
         .collect();
@@ -297,15 +273,12 @@ fn titled_block<'a>(title: &'a str, chrome: &Chrome) -> Block<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     use super::*;
-    use crate::config::Config;
-    use crate::targets::tests::RecordedSystem;
+    use crate::application::test_support::fixture;
     use crate::theme::tests::antarctic_night;
 
     fn screen_sized(
@@ -335,12 +308,8 @@ mod tests {
 
     #[test]
     fn the_fields_wrap_to_stay_visible_on_narrow_terminals() {
-        let home = tempfile::tempdir().unwrap();
-        let application = Application::new(
-            Config::defaults(home.path()),
-            vec![antarctic_night()],
-            Arc::new(RecordedSystem::default()),
-        );
+        let setup = fixture(vec![antarctic_night()]);
+        let application = setup.application;
         let mut previews = Previews::default();
         for (width, height) in [(80, 24), (64, 24)] {
             let text = screen_sized(&application, &mut previews, width, height);
@@ -360,12 +329,8 @@ mod tests {
     }
     #[test]
     fn shows_the_theme_its_colours_and_the_preview() {
-        let home = tempfile::tempdir().unwrap();
-        let mut application = Application::new(
-            Config::defaults(home.path()),
-            vec![antarctic_night()],
-            Arc::new(RecordedSystem::default()),
-        );
+        let setup = fixture(vec![antarctic_night()]);
+        let mut application = setup.application;
         let mut previews = Previews::default();
         let text = screen(&application, &mut previews);
         assert!(

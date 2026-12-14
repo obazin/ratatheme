@@ -78,7 +78,7 @@ fn run(arguments: Arguments) -> Result<ExitCode> {
             } else {
                 Vec::new()
             };
-            edit(config, themes)?;
+            edit(config, store, themes)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::List) => {
@@ -139,8 +139,8 @@ fn choose(store: &Store, names: &[String]) -> Result<Vec<Theme>> {
         .collect()
 }
 
-fn edit(config: Config, themes: Vec<Theme>) -> Result<()> {
-    let mut application = Application::new(config, themes, Arc::new(HostSystem));
+fn edit(config: Config, store: Store, themes: Vec<Theme>) -> Result<()> {
+    let mut application = Application::new(config, store, themes, Arc::new(HostSystem));
     let mut previews = Previews::default();
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
