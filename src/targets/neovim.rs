@@ -125,34 +125,44 @@ pub fn running_sockets(system: &dyn System) -> Vec<PathBuf> {
 /// inside one (Linux's `$XDG_RUNTIME_DIR`), or one level down in
 /// `nvim.<user>/` (macOS's `$TMPDIR`).
 pub fn sockets(directories: &[PathBuf], user: &str) -> Vec<PathBuf> {
-    let is_socket_name = |path: &Path| {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("nvim.") && name.ends_with(".0"))
-    };
-    let sockets_in = |directory: &Path| -> Vec<PathBuf> {
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return Vec::new();
-        };
-        entries
-            .flatten()
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_socket()))
-            .map(|entry| entry.path())
-            .filter(|path| is_socket_name(path))
-            .collect()
-    };
     let mut sockets = Vec::new();
     for directory in directories {
         sockets.extend(sockets_in(directory));
-        if let Ok(entries) = std::fs::read_dir(directory.join(format!("nvim.{user}"))) {
-            for entry in entries.flatten() {
-                sockets.extend(sockets_in(&entry.path()));
-            }
+        let per_user = directory.join(format!("nvim.{user}"));
+        for subdirectory in entries_of(&per_user) {
+            sockets.extend(sockets_in(&subdirectory));
         }
     }
     sockets.sort();
     sockets.dedup();
     sockets
+}
+
+/// The Neovim sockets directly inside `directory`.
+fn sockets_in(directory: &Path) -> Vec<PathBuf> {
+    entries_of(directory)
+        .into_iter()
+        .filter(|path| is_socket(path) && has_socket_name(path))
+        .collect()
+}
+
+/// The paths in `directory`; none when it cannot be read.
+fn entries_of(directory: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    entries.flatten().map(|entry| entry.path()).collect()
+}
+
+fn is_socket(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_socket())
+}
+
+/// Neovim names its sockets `nvim.<pid>.0`.
+fn has_socket_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("nvim.") && name.ends_with(".0"))
 }
 
 #[cfg(test)]

@@ -101,30 +101,3 @@ impl Chrome {
 pub fn swatch(value: Colour) -> Style {
     Style::new().bg(colour(value))
 }
-
-/// A terminal text style: a foreground, optionally bold, on an optional background.
-pub fn terminal_text(foreground: Colour, background: Option<Colour>, bold: bool) -> Style {
-    let mut style = Style::new().fg(colour(foreground));
-    if let Some(background) = background {
-        style = style.bg(colour(background));
-    }
-    if bold {
-        style = style.add_modifier(Modifier::BOLD);
-    }
-    style
-}
-
-/// A style from a syntect style's foreground and font style.
-pub fn highlighted(foreground: Colour, bold: bool, italic: bool, underline: bool) -> Style {
-    let mut style = Style::new().fg(colour(foreground));
-    for (wanted, modifier) in [
-        (bold, Modifier::BOLD),
-        (italic, Modifier::ITALIC),
-        (underline, Modifier::UNDERLINED),
-    ] {
-        if wanted {
-            style = style.add_modifier(modifier);
-        }
-    }
-    style
-}

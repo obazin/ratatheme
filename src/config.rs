@@ -59,25 +59,18 @@ impl Config {
     /// A file given explicitly must exist.
     pub fn load(home: &Path, file: Option<&Path>) -> Result<Self> {
         let default_file = home.join(".config/ratatheme/config.toml");
-        let (path, required) = match file {
-            Some(path) => (path.to_path_buf(), true),
-            None => (default_file, false),
-        };
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if !required && error.kind() == std::io::ErrorKind::NotFound => {
-                String::new()
-            }
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        let (path, text) = match file {
+            Some(path) => (path, read(path)?),
+            None => (default_file.as_path(), read_if_present(&default_file)?),
         };
         let file: ConfigFile =
             toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?;
-        let mut config = Self::defaults(home);
-        let expand = |value: String| match value.strip_prefix("~/") {
-            Some(rest) => home.join(rest),
-            None => PathBuf::from(value),
-        };
-        let paths = &mut config.paths;
+        Ok(Self::defaults(home).overridden_by(file, home))
+    }
+
+    /// The defaults with every setting `file` gives in their place.
+    fn overridden_by(mut self, file: ConfigFile, home: &Path) -> Self {
+        let paths = &mut self.paths;
         for (value, slot) in [
             (file.store, &mut paths.store),
             (file.rex, &mut paths.rex_themes),
@@ -86,13 +79,33 @@ impl Config {
             (file.bat, &mut paths.bat_themes),
         ] {
             if let Some(value) = value {
-                *slot = expand(value);
+                *slot = expand_home(&value, home);
             }
         }
         if let Some(targets) = file.targets {
-            config.targets = targets;
+            self.targets = targets;
         }
-        Ok(config)
+        self
+    }
+}
+
+fn read(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
+}
+
+/// The file's text, or nothing when it does not exist.
+fn read_if_present(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        other => other.with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// `value` as a path, a leading `~/` standing for `home`.
+fn expand_home(value: &str, home: &Path) -> PathBuf {
+    match value.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(value),
     }
 }
 

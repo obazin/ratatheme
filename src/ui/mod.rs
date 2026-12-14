@@ -14,6 +14,8 @@
 //!  keys
 //! ```
 
+mod editor_panel;
+
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -21,10 +23,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
 
 use crate::application::{Application, Mode, StatusKind, keys};
-use crate::editor::Field;
 use crate::preview::{PreviewKind, Previews};
 use crate::style::{self, Chrome};
-use crate::theme::{TerminalRole, TerminalUse};
 
 const COLOURS_WIDTH: u16 = 32;
 
@@ -41,15 +41,16 @@ pub fn draw(frame: &mut Frame, application: &Application, previews: &mut Preview
     let [colours, right] =
         Layout::horizontal([Constraint::Length(COLOURS_WIDTH), Constraint::Fill(1)]).areas(body);
     // The editor's lines inside its border decide its height.
-    let editor_content = editor_lines(application, &chrome, right.width.saturating_sub(2).into());
-    let editor_height = editor_content.len() as u16 + 2;
+    let editor_lines =
+        editor_panel::lines(application, &chrome, right.width.saturating_sub(2).into());
+    let editor_height = editor_lines.len() as u16 + 2;
     let [preview, editor] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(editor_height)]).areas(right);
 
     draw_header(frame, header, application, &chrome);
     draw_colours(frame, colours, application, &chrome);
     draw_preview(frame, preview, application, previews, &chrome);
-    draw_editor(frame, editor, application, editor_content, &chrome);
+    editor_panel::draw(frame, editor, application, editor_lines, &chrome);
     draw_status(frame, status, application, &chrome);
     draw_keys(frame, keys, application, &chrome);
 }
@@ -104,118 +105,6 @@ fn draw_colours(frame: &mut Frame, area: Rect, application: &Application, chrome
         .highlight_symbol("▌");
     let mut state = ListState::default().with_selected(Some(application.selected_colour().index()));
     frame.render_stateful_widget(list, area, &mut state);
-}
-
-/// The selected colour's fields: typed into after Enter or `e`, and showing
-/// which channel the arrows nudge otherwise. The fields keep to `width`:
-/// the swatch goes first, then each group wraps onto more lines.
-fn editor_lines(application: &Application, chrome: &Chrome, width: usize) -> Vec<Line<'static>> {
-    let name = application.selected_colour();
-    let colour = application.theme().palette[name];
-    let oklch = application.selected_oklch();
-    let form = match application.mode() {
-        Mode::Edit(form) => Some(form),
-        _ => None,
-    };
-    let field = |field: Field| -> [Span<'static>; 2] {
-        let (text, focused, selected) = match form {
-            Some(form) => (
-                form.text(field).to_owned(),
-                form.focused() == field,
-                form.is_selected(),
-            ),
-            None => (field.format(colour, oklch), false, false),
-        };
-        let label_style = if focused {
-            chrome.title()
-        } else if form.is_none() && field == Field::from(application.channel()) {
-            chrome.emphasis()
-        } else {
-            chrome.dim()
-        };
-        let (value_style, end) = match (focused, selected) {
-            (true, true) => (chrome.emphasis(), " "),
-            (true, false) => (chrome.field(), "▏"),
-            (false, _) => (chrome.field(), " "),
-        };
-        let width = field.width();
-        [
-            Span::styled(format!("  {} ", field.label()), label_style),
-            Span::styled(format!(" {text:<width$}{end}"), value_style),
-        ]
-    };
-    // The two spans above: "  label " and " text▏".
-    let field_width = |field: Field| field.label().chars().count() + field.width() + 5;
-    const SWATCH_WIDTH: usize = 7;
-    let groups: [&[Field]; 2] = [
-        &[Field::Hex, Field::Red, Field::Green, Field::Blue],
-        &[Field::Lightness, Field::Chroma, Field::Hue],
-    ];
-    let with_swatch = groups
-        .iter()
-        .all(|group| SWATCH_WIDTH + group.iter().copied().map(field_width).sum::<usize>() <= width);
-    let mut lines = Vec::new();
-    for group in groups {
-        if with_swatch {
-            let mut spans = vec![
-                Span::raw(" "),
-                Span::styled("      ", style::swatch(colour)),
-            ];
-            spans.extend(group.iter().flat_map(|which| field(*which)));
-            lines.push(Line::from(spans));
-            continue;
-        }
-        let mut spans = Vec::new();
-        let mut used = 0;
-        for which in group.iter().copied() {
-            if used > 0 && used + field_width(which) > width {
-                lines.push(Line::from(std::mem::take(&mut spans)));
-                used = 0;
-            }
-            spans.extend(field(which));
-            used += field_width(which);
-        }
-        lines.push(Line::from(spans));
-    }
-    let uses = application.theme().terminal_uses(name);
-    let role = if !uses.is_empty() {
-        let labels: Vec<String> = uses.into_iter().map(terminal_use_label).collect();
-        format!(" terminal: {}", labels.join(", "))
-    } else if name.is_derived() {
-        " derived: D recomputes it".to_owned()
-    } else {
-        " used by Neovim and bat".to_owned()
-    };
-    lines.push(Line::styled(role, chrome.dim()));
-    lines
-}
-
-/// A short label for where the terminal uses a colour: `background`, `ansi 4`.
-fn terminal_use_label(terminal_use: TerminalUse) -> String {
-    let label = match terminal_use {
-        TerminalUse::Ansi(number) => return format!("ansi {number}"),
-        TerminalUse::Role(TerminalRole::Background) => "background",
-        TerminalUse::Role(TerminalRole::Foreground) => "foreground",
-        TerminalUse::Role(TerminalRole::Cursor) => "cursor",
-        TerminalUse::Role(TerminalRole::CursorText) => "cursor text",
-        TerminalUse::Role(TerminalRole::SelectionBackground) => "selection",
-        TerminalUse::Role(TerminalRole::SelectionForeground) => "selected text",
-    };
-    label.to_owned()
-}
-
-fn draw_editor(
-    frame: &mut Frame,
-    area: Rect,
-    application: &Application,
-    lines: Vec<Line<'static>>,
-    chrome: &Chrome,
-) {
-    let title = format!(" {} ", application.selected_colour());
-    frame.render_widget(
-        Paragraph::new(lines).block(titled_block(&title, chrome)),
-        area,
-    );
 }
 
 fn draw_preview(

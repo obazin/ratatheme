@@ -1,5 +1,6 @@
 //! The theme store: a folder with one `<slug>.toml` file per theme.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -39,24 +40,27 @@ impl Store {
                 .extension()
                 .is_some_and(|extension| extension == "toml")
             {
-                let text = std::fs::read_to_string(&path)
-                    .with_context(|| format!("reading {}", path.display()))?;
-                let theme = Theme::from_toml(&text)
-                    .with_context(|| format!("reading {}", path.display()))?;
-                themes.push(theme);
+                themes.push(read_theme(&path)?);
             }
         }
+        self.check_names_are_distinct(&themes)?;
         themes.sort_by_key(|theme| theme.name.to_lowercase());
-        for pair in themes.windows(2) {
-            if pair[0].slug() == pair[1].slug() {
+        Ok(themes)
+    }
+
+    /// Two themes whose names give the same slug would share a file.
+    fn check_names_are_distinct(&self, themes: &[Theme]) -> Result<()> {
+        let mut slugs = HashSet::new();
+        for theme in themes {
+            if !slugs.insert(theme.slug()) {
                 bail!(
                     "two themes in {} are named {}",
                     self.directory.display(),
-                    pair[0].slug()
+                    theme.slug()
                 );
             }
         }
-        Ok(themes)
+        Ok(())
     }
 
     /// Writes `theme` to its file, replacing it whole so a reader never sees
@@ -66,6 +70,12 @@ impl Store {
         write_atomically(&path, &theme.to_toml())?;
         Ok(path)
     }
+}
+
+fn read_theme(path: &Path) -> Result<Theme> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Theme::from_toml(&text).with_context(|| format!("reading {}", path.display()))
 }
 
 #[cfg(test)]
@@ -89,6 +99,21 @@ mod tests {
         assert_eq!(store.load().unwrap(), [antarctic, mocha]);
     }
 
+    #[test]
+    fn names_with_the_same_slug_are_refused_even_when_sorted_apart() {
+        let directory = tempfile::tempdir().unwrap();
+        for (file, name) in [("one", "a b"), ("two", "a c"), ("three", "a-b")] {
+            let mut theme = antarctic_night();
+            theme.name = name.to_owned();
+            std::fs::write(
+                directory.path().join(format!("{file}.toml")),
+                theme.to_toml(),
+            )
+            .unwrap();
+        }
+        let error = format!("{:#}", Store::new(directory.path()).load().unwrap_err());
+        assert!(error.contains("are named a-b"), "{error}");
+    }
     #[test]
     fn a_broken_file_is_named() {
         let directory = tempfile::tempdir().unwrap();
