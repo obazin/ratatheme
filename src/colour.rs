@@ -173,21 +173,41 @@ impl Colour {
     /// The colour of `oklch`, its chroma lowered until it fits in the gamut,
     /// so an edit never shifts the hue by clipping a channel.
     pub fn from_oklch(oklch: Oklch) -> Self {
-        let lightness = oklch.lightness.clamp(0.0, 1.0);
-        let chroma = oklch.chroma.max(0.0);
-        if let Some(channels) = oklch_channels(lightness, chroma, oklch.hue) {
-            return Self::from_channels(channels);
+        let fitted = oklch.fitted();
+        Self::from_channels(
+            oklch_channels(fitted.lightness, fitted.chroma, fitted.hue)
+                .unwrap_or([fitted.lightness; 3]),
+        )
+    }
+}
+
+impl Oklch {
+    /// The colour with its lightness clamped and its chroma lowered until it
+    /// fits in the gamut; unchanged when it already fits.
+    pub fn fitted(self) -> Self {
+        let lightness = self.lightness.clamp(0.0, 1.0);
+        let chroma = self.chroma.max(0.0);
+        if oklch_channels(lightness, chroma, self.hue).is_some() {
+            return Self {
+                lightness,
+                chroma,
+                ..self
+            };
         }
         let (mut inside, mut outside) = (0.0, chroma);
         for _ in 0..24 {
             let middle = (inside + outside) / 2.0;
-            if oklch_channels(lightness, middle, oklch.hue).is_some() {
+            if oklch_channels(lightness, middle, self.hue).is_some() {
                 inside = middle;
             } else {
                 outside = middle;
             }
         }
-        Self::from_channels(oklch_channels(lightness, inside, oklch.hue).unwrap_or([lightness; 3]))
+        Self {
+            lightness,
+            chroma: inside,
+            ..self
+        }
     }
 }
 

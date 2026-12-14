@@ -70,6 +70,13 @@ impl Chrome {
             .add_modifier(Modifier::BOLD)
     }
 
+    /// A text field's well.
+    pub fn field(&self) -> Style {
+        Style::new()
+            .fg(self.take(ColourName::Text))
+            .bg(self.take(ColourName::Surface0))
+    }
+
     pub fn modified(&self) -> Style {
         Style::new().fg(self.take(ColourName::Peach))
     }

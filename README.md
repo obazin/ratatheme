@@ -19,7 +19,7 @@ The installed binary takes the same commands: `ratatheme`, `ratatheme sync [THEM
 
 ## The editor
 
-The left column lists the palette; a `·` marks the colours `D` derives. Under it, the selected colour's hex value, its OKLCH components, and where the terminal uses it. The right side previews the theme:
+The left column lists the palette; a `·` marks the colours `D` derives. The right side previews the theme, and under the preview the selected colour has one text field per parameter (hex; red, green and blue; OKLCH lightness, chroma and hue) and says where the terminal uses it. The previews are:
 
 1. **Rust**: a source file highlighted by syntect with the bat theme the bat target writes, so it matches `bat` exactly.
 2. **Markdown**: the same, for a Markdown file.
@@ -32,7 +32,7 @@ The editor's own frame is drawn in the theme being edited.
 | `j` `k` (arrows) | Select a colour; `g` `G` jump to the first and last |
 | `h` `l` (arrows) | Lower or raise the focused component a step; `H` `L` (or Shift) take five |
 | `Tab`, `Shift-Tab` | Focus lightness, chroma or hue |
-| `Enter` or `#` | Type a hex value; `Enter` applies it, `Esc` cancels |
+| `Enter` or `#`, `e` | Edit the selected colour's fields, starting at hex (`e`: at the focused component). Typing replaces a field; `Tab` `Shift-Tab` (or `↓` `↑`) apply it and move to the next or previous one, so the colour and the other fields update live; `Enter` applies and closes, `Esc` puts the colour back. The whole edit undoes in one step |
 | `[` `]` | Previous or next theme |
 | `1` `2` `3` | Preview Rust, Markdown or the listing |
 | `D` | Derive the 13 in-between colours from the others |
@@ -42,7 +42,7 @@ The editor's own frame is drawn in the theme being edited.
 | `n` | New theme: a copy of this one under a name you type |
 | `q`, `Esc` | Quit; with unsaved changes, a second `q` confirms |
 
-Steps are taken in OKLCH, so a lightness step looks the same on every hue: 0.01 lightness, 0.005 chroma or 2° of hue, five times that with Shift. A colour pushed out of gamut loses chroma rather than hue.
+Steps are taken in OKLCH, so a lightness step looks the same on every hue: 0.01 lightness, 0.005 chroma or 2° of hue, five times that with Shift. A colour pushed out of gamut loses chroma rather than hue. Chroma stops at the gamut's edge, so the first step back down always shows; lightness and hue keep the chroma asked for, so stepping back restores a colour the gamut squeezed on the way. A typed lightness, chroma or hue is fitted to the gamut the same way.
 
 ### Derivation
 

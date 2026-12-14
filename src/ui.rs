@@ -4,9 +4,11 @@
 //!  ratatheme · Antarctic Night (1/2) · dark · modified
 //! ┌ Colours ──────────────┐┌ 1 Rust │ 2 Markdown │ 3 ls -lah ─────────┐
 //! │ ████ rosewater #f0e4d8 ││ preview                                 │
-//! │ …                      ││                                         │
-//! ├ Selected ──────────────┤│                                         │
-//! │ L 0.912  C 0.026  H 70°││                                         │
+//! │ …                      │└─────────────────────────────────────────┘
+//! │                        │┌ rosewater ──────────────────────────────┐
+//! │                        ││ ███  Hex #f0e4d8  R 240  G 228  B 216   │
+//! │                        ││ ███  L 0.912  C 0.026  H 70.0           │
+//! │                        ││ terminal: cursor                        │
 //! └────────────────────────┘└─────────────────────────────────────────┘
 //!  status
 //!  keys
@@ -18,7 +20,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
 
-use crate::application::{Application, Channel, Mode, StatusKind};
+use crate::application::{Application, Mode, StatusKind};
+use crate::editor::Field;
 use crate::palette::ColourName;
 use crate::preview::{PreviewKind, Previews};
 use crate::style::{self, Chrome};
@@ -35,12 +38,18 @@ pub fn draw(frame: &mut Frame, application: &Application, previews: &mut Preview
         Constraint::Length(1),
     ])
     .areas(frame.area());
-    let [colours, preview] =
+    let [colours, right] =
         Layout::horizontal([Constraint::Length(COLOURS_WIDTH), Constraint::Fill(1)]).areas(body);
+    // The editor's lines inside its border decide its height.
+    let editor_content = editor_lines(application, &chrome, right.width.saturating_sub(2).into());
+    let editor_height = editor_content.len() as u16 + 2;
+    let [preview, editor] =
+        Layout::vertical([Constraint::Fill(1), Constraint::Length(editor_height)]).areas(right);
 
     draw_header(frame, header, application, &chrome);
     draw_colours(frame, colours, application, &chrome);
     draw_preview(frame, preview, application, previews, &chrome);
+    draw_editor(frame, editor, application, editor_content, &chrome);
     draw_status(frame, status, application, &chrome);
     draw_keys(frame, keys, application, &chrome);
 }
@@ -72,8 +81,6 @@ fn draw_header(frame: &mut Frame, area: Rect, application: &Application, chrome:
 }
 
 fn draw_colours(frame: &mut Frame, area: Rect, application: &Application, chrome: &Chrome) {
-    let [list_area, details_area] =
-        Layout::vertical([Constraint::Fill(1), Constraint::Length(6)]).areas(area);
     let palette = &application.theme().palette;
     let items: Vec<ListItem> = palette
         .iter()
@@ -101,34 +108,80 @@ fn draw_colours(frame: &mut Frame, area: Rect, application: &Application, chrome
             .position(|name| *name == application.selected_colour())
             .unwrap_or(0),
     ));
-    frame.render_stateful_widget(list, list_area, &mut state);
-    draw_details(frame, details_area, application, chrome);
+    frame.render_stateful_widget(list, area, &mut state);
 }
 
-fn draw_details(frame: &mut Frame, area: Rect, application: &Application, chrome: &Chrome) {
+/// The selected colour's fields: typed into after Enter or `e`, and showing
+/// which channel the arrows nudge otherwise. The fields keep to `width`:
+/// the swatch goes first, then each group wraps onto more lines.
+fn editor_lines(application: &Application, chrome: &Chrome, width: usize) -> Vec<Line<'static>> {
     let name = application.selected_colour();
     let colour = application.theme().palette[name];
     let oklch = application.selected_oklch();
-    let channel = |label: String, which: Channel| {
-        let style = if which == application.channel() {
+    let form = match application.mode() {
+        Mode::Edit(form) => Some(form),
+        _ => None,
+    };
+    let field = |field: Field| -> [Span<'static>; 2] {
+        let (text, focused, selected) = match form {
+            Some(form) => (
+                form.text(field).to_owned(),
+                form.focused() == field,
+                form.is_selected(),
+            ),
+            None => (field.format(colour, oklch), false, false),
+        };
+        let label_style = if focused {
+            chrome.title()
+        } else if form.is_none() && field == application.channel().field() {
             chrome.focused_channel()
         } else {
             chrome.dim()
         };
-        Span::styled(label, style)
+        let (value_style, end) = match (focused, selected) {
+            (true, true) => (chrome.focused_channel(), " "),
+            (true, false) => (chrome.field(), "▏"),
+            (false, _) => (chrome.field(), " "),
+        };
+        let width = field.width();
+        [
+            Span::styled(format!("  {} ", field.label()), label_style),
+            Span::styled(format!(" {text:<width$}{end}"), value_style),
+        ]
     };
-    let value_line = match application.mode() {
-        Mode::Hex(buffer) => Line::from(vec![
-            Span::styled(" hex ", chrome.dim()),
-            Span::styled(format!("{buffer}▏"), chrome.accent()),
-        ]),
-        _ => Line::from(vec![
-            Span::styled(" ", chrome.dim()),
-            Span::styled("        ", style::swatch(colour)),
-            Span::raw(" "),
-            Span::styled(colour.to_hex(), chrome.accent()),
-        ]),
-    };
+    // The two spans above: "  label " and " text▏".
+    let field_width = |field: Field| field.label().chars().count() + field.width() + 5;
+    const SWATCH_WIDTH: usize = 7;
+    let groups: [&[Field]; 2] = [
+        &[Field::Hex, Field::Red, Field::Green, Field::Blue],
+        &[Field::Lightness, Field::Chroma, Field::Hue],
+    ];
+    let with_swatch = groups
+        .iter()
+        .all(|group| SWATCH_WIDTH + group.iter().copied().map(field_width).sum::<usize>() <= width);
+    let mut lines = Vec::new();
+    for group in groups {
+        if with_swatch {
+            let mut spans = vec![
+                Span::raw(" "),
+                Span::styled("      ", style::swatch(colour)),
+            ];
+            spans.extend(group.iter().flat_map(|which| field(*which)));
+            lines.push(Line::from(spans));
+            continue;
+        }
+        let mut spans = Vec::new();
+        let mut used = 0;
+        for which in group.iter().copied() {
+            if used > 0 && used + field_width(which) > width {
+                lines.push(Line::from(std::mem::take(&mut spans)));
+                used = 0;
+            }
+            spans.extend(field(which));
+            used += field_width(which);
+        }
+        lines.push(Line::from(spans));
+    }
     let uses = application.theme().terminal_uses(name);
     let role = if !uses.is_empty() {
         format!(" terminal: {}", uses.join(", "))
@@ -137,19 +190,18 @@ fn draw_details(frame: &mut Frame, area: Rect, application: &Application, chrome
     } else {
         " used by Neovim and bat".to_owned()
     };
-    let lines = vec![
-        value_line,
-        Line::from(vec![
-            Span::raw(" "),
-            channel(format!("L {:.3}", oklch.lightness), Channel::Lightness),
-            Span::raw(" "),
-            channel(format!("C {:.3}", oklch.chroma), Channel::Chroma),
-            Span::raw(" "),
-            channel(format!("H {:.0}°", oklch.hue), Channel::Hue),
-        ]),
-        Line::styled(role, chrome.dim()),
-    ];
-    let title = format!(" {name} ");
+    lines.push(Line::styled(role, chrome.dim()));
+    lines
+}
+
+fn draw_editor(
+    frame: &mut Frame,
+    area: Rect,
+    application: &Application,
+    lines: Vec<Line<'static>>,
+    chrome: &Chrome,
+) {
+    let title = format!(" {} ", application.selected_colour());
     frame.render_widget(
         Paragraph::new(lines).block(titled_block(&title, chrome)),
         area,
@@ -208,14 +260,19 @@ fn draw_status(frame: &mut Frame, area: Rect, application: &Application, chrome:
 
 fn draw_keys(frame: &mut Frame, area: Rect, application: &Application, chrome: &Chrome) {
     let keys: &[(&str, &str)] = match application.mode() {
-        Mode::Hex(_) => &[("enter", "apply"), ("esc", "cancel")],
+        Mode::Edit(_) => &[
+            ("tab ↓", "next field"),
+            ("shift-tab ↑", "previous field"),
+            ("enter", "apply"),
+            ("esc", "cancel"),
+        ],
         Mode::NewTheme(_) => &[("enter", "create"), ("esc", "cancel")],
         Mode::ConfirmQuit => &[("q", "quit anyway"), ("any key", "stay")],
         Mode::Normal => &[
             ("j/k", "colour"),
             ("h/l H/L", "adjust"),
             ("tab", "L/C/H"),
-            ("⏎", "hex"),
+            ("⏎ e", "edit"),
             ("[ ]", "theme"),
             ("1-3", "preview"),
             ("D", "derive"),
@@ -257,8 +314,13 @@ mod tests {
     use crate::targets::tests::RecordedCommands;
     use crate::theme::tests::antarctic_night;
 
-    fn screen(application: &Application, previews: &mut Previews) -> String {
-        let mut terminal = Terminal::new(TestBackend::new(110, 36)).unwrap();
+    fn screen_sized(
+        application: &Application,
+        previews: &mut Previews,
+        width: u16,
+        height: u16,
+    ) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal
             .draw(|frame| draw(frame, application, previews))
             .unwrap();
@@ -273,6 +335,35 @@ mod tests {
             .join("\n")
     }
 
+    fn screen(application: &Application, previews: &mut Previews) -> String {
+        screen_sized(application, previews, 110, 36)
+    }
+
+    #[test]
+    fn the_fields_wrap_to_stay_visible_on_narrow_terminals() {
+        let home = tempfile::tempdir().unwrap();
+        let application = Application::new(
+            Config::defaults(home.path()),
+            vec![antarctic_night()],
+            Arc::new(RecordedCommands::default()),
+        );
+        let mut previews = Previews::default();
+        for (width, height) in [(80, 24), (64, 24)] {
+            let text = screen_sized(&application, &mut previews, width, height);
+            for field in [
+                "Hex  #f0e4d8 ",
+                "R  240 ",
+                "G  228 ",
+                "B  216 ",
+                "L  0.925 ",
+                "C  0.021 ",
+                "H  67.6 ",
+            ] {
+                assert!(text.contains(field), "{field} at {width} columns: {text}");
+            }
+            assert!(text.contains("terminal: cursor"), "{text}");
+        }
+    }
     #[test]
     fn shows_the_theme_its_colours_and_the_preview() {
         let home = tempfile::tempdir().unwrap();
@@ -290,6 +381,12 @@ mod tests {
         assert!(text.contains("rosewater #f0e4d8"), "{text}");
         assert!(text.contains("flamingo  #efcdcc ·"), "{text}");
         assert!(text.contains("terminal: cursor"), "{text}");
+        assert!(
+            text.contains("Hex  #f0e4d8   R  240   G  228   B  216"),
+            "{text}"
+        );
+        assert!(text.contains("L  0.925   C  0.021   H  67.6"), "{text}");
+        assert!(text.contains("teal      #"), "the whole list fits: {text}");
         assert!(text.contains("1 Rust │ 2 Markdown │ 3 ls -lah"), "{text}");
         assert!(text.contains("pub struct Band"), "{text}");
 

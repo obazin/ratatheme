@@ -9,6 +9,7 @@
 pub mod application;
 pub mod colour;
 pub mod config;
+pub mod editor;
 pub mod palette;
 pub mod preview;
 pub mod store;

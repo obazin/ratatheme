@@ -7,6 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use crate::colour::{Colour, Oklch};
 use crate::config::Config;
+use crate::editor::{Field, Form};
 use crate::palette::{ColourName, Palette};
 use crate::preview::PreviewKind;
 use crate::store::Store;
@@ -50,6 +51,15 @@ impl Channel {
         }
     }
 
+    /// The editor field that shows this channel.
+    pub fn field(self) -> Field {
+        match self {
+            Self::Lightness => Field::Lightness,
+            Self::Chroma => Field::Chroma,
+            Self::Hue => Field::Hue,
+        }
+    }
+
     fn next(self) -> Self {
         let index = Self::ALL
             .iter()
@@ -68,11 +78,11 @@ impl Channel {
 }
 
 /// What the keyboard is doing.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Mode {
     Normal,
-    /// Typing a hex value for the selected colour.
-    Hex(String),
+    /// Typing into the selected colour's fields.
+    Edit(Box<Form>),
     /// Typing the name of a new theme, copied from the current one.
     NewTheme(String),
     /// Quitting with unsaved changes: `q` again quits, anything else stays.
@@ -123,13 +133,15 @@ impl EditedTheme {
     }
 }
 
-/// The colour being nudged, kept at full precision so steps too small to
-/// change an 8-bit channel still add up.
+/// The colour last nudged or typed, kept at full precision so steps too
+/// small to change an 8-bit channel still add up.
 #[derive(Clone, Copy, Debug)]
 struct Adjustment {
     theme: usize,
     name: ColourName,
-    channel: Channel,
+    /// The channel being nudged; `None` after typing, so the next nudge
+    /// undoes on its own.
+    channel: Option<Channel>,
     oklch: Oklch,
     result: Colour,
 }
@@ -265,7 +277,7 @@ impl Application {
         }
         match self.mode.clone() {
             Mode::Normal => self.handle_normal_key(key),
-            Mode::Hex(buffer) => self.handle_hex_key(key, buffer),
+            Mode::Edit(form) => self.handle_edit_key(key, form),
             Mode::NewTheme(buffer) => self.handle_new_theme_key(key, buffer),
             Mode::ConfirmQuit => {
                 if matches!(key.code, KeyCode::Char('q')) {
@@ -292,9 +304,8 @@ impl Application {
             KeyCode::Char('L') => self.adjust(1.0, true),
             KeyCode::Tab => self.channel = self.channel.next(),
             KeyCode::BackTab => self.channel = self.channel.previous(),
-            KeyCode::Enter | KeyCode::Char('#') => {
-                self.mode = Mode::Hex(self.theme().palette[self.selected_colour()].to_hex());
-            }
+            KeyCode::Enter | KeyCode::Char('#') => self.open_editor(Field::Hex),
+            KeyCode::Char('e') => self.open_editor(self.channel.field()),
             KeyCode::Char(']') => self.switch_theme(1),
             KeyCode::Char('[') => self.switch_theme(-1),
             KeyCode::Char('1') => self.preview = PreviewKind::Code,
@@ -311,32 +322,79 @@ impl Application {
         }
     }
 
-    fn handle_hex_key(&mut self, key: KeyEvent, mut buffer: String) {
+    fn open_editor(&mut self, focused: Field) {
+        let colour = self.theme().palette[self.selected_colour()];
+        let form = Form::new(focused, colour, self.selected_oklch(), self.theme().palette);
+        self.mode = Mode::Edit(Box::new(form));
+    }
+
+    /// Typing changes the colour live, one field at a time: Tab and Enter
+    /// apply the focused field, Esc returns to the palette as it was.
+    fn handle_edit_key(&mut self, key: KeyEvent, mut form: Box<Form>) {
         match key.code {
-            KeyCode::Esc => self.mode = Mode::Normal,
-            KeyCode::Enter => match Colour::from_hex(&buffer) {
-                Some(colour) => {
+            KeyCode::Esc => {
+                self.themes[self.selected_theme].current.palette = *form.original();
+                self.adjustment = None;
+                self.mode = Mode::Normal;
+                return;
+            }
+            KeyCode::Enter => {
+                if self.apply_field(&mut form) {
+                    let edited = &mut self.themes[self.selected_theme];
+                    if edited.current.palette != *form.original() {
+                        edited.history.push(*form.original());
+                    }
                     self.mode = Mode::Normal;
-                    let name = self.selected_colour();
-                    self.change_palette(|palette| palette[name] = colour);
-                    self.adjustment = None;
+                    return;
                 }
-                None => self.set_status(
-                    StatusKind::Error,
-                    format!("`{buffer}` is not a #rrggbb colour"),
-                ),
-            },
-            KeyCode::Backspace => {
-                buffer.pop();
-                self.mode = Mode::Hex(buffer);
             }
-            KeyCode::Char(character) if character.is_ascii_hexdigit() || character == '#' => {
-                if buffer.len() < 7 {
-                    buffer.push(character.to_ascii_lowercase());
+            KeyCode::Tab | KeyCode::Down => {
+                if self.apply_field(&mut form) {
+                    form.move_focus(1);
                 }
-                self.mode = Mode::Hex(buffer);
             }
+            KeyCode::BackTab | KeyCode::Up => {
+                if self.apply_field(&mut form) {
+                    form.move_focus(-1);
+                }
+            }
+            KeyCode::Backspace => form.erase(),
+            KeyCode::Char(character) => form.type_character(character),
             _ => {}
+        }
+        self.mode = Mode::Edit(form);
+    }
+
+    /// Applies the focused field to the selected colour and rewrites the
+    /// others from the result. False, with an error, if it does not parse.
+    fn apply_field(&mut self, form: &mut Form) -> bool {
+        let field = form.focused();
+        let name = self.selected_colour();
+        let colour = self.theme().palette[name];
+        let oklch = self.selected_oklch();
+        let text = form.text(field);
+        // An untouched field would round the colour to its displayed precision.
+        if text == field.format(colour, oklch) {
+            return true;
+        }
+        match field.parse(text, colour, oklch) {
+            Ok((result, precise)) => {
+                self.themes[self.selected_theme].current.palette[name] = result;
+                self.adjustment = Some(Adjustment {
+                    theme: self.selected_theme,
+                    name,
+                    channel: None,
+                    oklch: precise,
+                    result,
+                });
+                form.fill(result, precise);
+                self.status = None;
+                true
+            }
+            Err(error) => {
+                self.set_status(StatusKind::Error, error);
+                false
+            }
         }
     }
 
@@ -400,13 +458,28 @@ impl Application {
         let (small_step, large_step) = self.channel.steps();
         let amount = direction * if large { large_step } else { small_step };
         let name = self.selected_colour();
-        let oklch = self.channel.adjust(self.selected_oklch(), amount);
+        let start = self.selected_oklch();
+        let oklch = match self.channel {
+            // Chroma stops at the gamut's edge and steps down from the chroma
+            // the colour shows, so no press goes unseen.
+            Channel::Chroma => {
+                let requested = self.channel.adjust(start.fitted(), amount);
+                let fitted = requested.fitted();
+                if fitted.chroma < requested.chroma {
+                    self.set_status(StatusKind::Information, "Chroma is at the gamut's edge");
+                }
+                fitted
+            }
+            // Lightness and hue keep the chroma asked for, so stepping back
+            // restores a colour the gamut squeezed on the way.
+            Channel::Lightness | Channel::Hue => self.channel.adjust(start, amount),
+        };
         let result = Colour::from_oklch(oklch);
         // Consecutive steps on one colour and channel undo together.
         let continuing = self.adjustment.is_some_and(|adjustment| {
             adjustment.theme == self.selected_theme
                 && adjustment.name == name
-                && adjustment.channel == self.channel
+                && adjustment.channel == Some(self.channel)
                 && adjustment.result == self.theme().palette[name]
         });
         if continuing {
@@ -417,7 +490,7 @@ impl Application {
         self.adjustment = Some(Adjustment {
             theme: self.selected_theme,
             name,
-            channel: self.channel,
+            channel: Some(self.channel),
             oklch,
             result,
         });
@@ -645,14 +718,22 @@ mod tests {
         assert!(!application.edited().is_modified());
     }
 
+    fn editing(application: &Application) -> &Form {
+        match application.mode() {
+            Mode::Edit(form) => form,
+            other => panic!("not editing: {other:?}"),
+        }
+    }
+
     #[test]
     fn a_typed_hex_value_replaces_the_colour() {
         let Fixture {
             mut application, ..
         } = fixture(vec![antarctic_night()]);
         press(&mut application, "\n");
-        assert_eq!(application.mode(), &Mode::Hex("#f0e4d8".to_owned()));
-        press(&mut application, "\u{8}\u{8}\u{8}\u{8}\u{8}\u{8}ABCDEz1\n");
+        assert_eq!(editing(&application).focused(), Field::Hex);
+        assert_eq!(editing(&application).text(Field::Hex), "#f0e4d8");
+        press(&mut application, "ABCDEz1\n");
         assert_eq!(application.mode(), &Mode::Normal);
         assert_eq!(
             application.theme().palette[ColourName::Rosewater].to_hex(),
@@ -660,8 +741,9 @@ mod tests {
         );
 
         press(&mut application, "\n\u{8}\u{8}\n");
-        assert!(
-            matches!(application.mode(), Mode::Hex(_)),
+        assert_eq!(
+            editing(&application).text(Field::Hex),
+            "#abcd",
             "an incomplete value stays in the editor"
         );
         assert_eq!(application.status().unwrap().kind, StatusKind::Error);
@@ -670,6 +752,80 @@ mod tests {
             application.theme().palette[ColourName::Rosewater].to_hex(),
             "#abcde1"
         );
+    }
+
+    #[test]
+    fn each_field_applies_live_and_undoes_as_one_edit() {
+        let Fixture {
+            mut application, ..
+        } = fixture(vec![antarctic_night()]);
+        let before = application.theme().palette[ColourName::Rosewater];
+        press(&mut application, "\n\t0\t");
+        assert_eq!(editing(&application).focused(), Field::Green);
+        assert_eq!(
+            application.theme().palette[ColourName::Rosewater].to_hex(),
+            "#00e4d8",
+            "tab applies the red field"
+        );
+        assert_eq!(editing(&application).text(Field::Hex), "#00e4d8");
+
+        press(&mut application, "\t\t0.5\t");
+        assert_eq!(editing(&application).focused(), Field::Chroma);
+        assert_eq!(application.selected_oklch().lightness, 0.5);
+        assert_eq!(editing(&application).text(Field::Lightness), "0.500");
+        press(&mut application, "\n");
+        assert_eq!(application.mode(), &Mode::Normal);
+        assert_eq!(application.selected_oklch().lightness, 0.5);
+        let typed = application.theme().palette[ColourName::Rosewater];
+
+        press(&mut application, "Lu");
+        assert_eq!(
+            application.theme().palette[ColourName::Rosewater],
+            typed,
+            "a nudge after typing undoes on its own"
+        );
+        press(&mut application, "u");
+        assert_eq!(application.theme().palette[ColourName::Rosewater], before);
+        assert!(!application.edited().is_modified());
+    }
+
+    #[test]
+    fn chroma_stops_at_the_gamut_edge() {
+        let Fixture {
+            mut application, ..
+        } = fixture(vec![antarctic_night()]);
+        press(&mut application, "\t");
+        assert_eq!(application.channel(), Channel::Chroma);
+        for _ in 0..40 {
+            press(&mut application, "L");
+        }
+        let edge = application.theme().palette[ColourName::Rosewater];
+        assert!(application.selected_oklch().chroma < 0.4);
+        assert_eq!(
+            application.status().unwrap().text,
+            "Chroma is at the gamut's edge"
+        );
+        press(&mut application, "h");
+        assert_ne!(
+            application.theme().palette[ColourName::Rosewater],
+            edge,
+            "the first step down shows"
+        );
+    }
+
+    #[test]
+    fn escape_returns_to_the_colour_before_editing() {
+        let Fixture {
+            mut application, ..
+        } = fixture(vec![antarctic_night()]);
+        let before = application.theme().palette[ColourName::Rosewater];
+        press(&mut application, "\t\te");
+        assert_eq!(editing(&application).focused(), Field::Hue);
+        press(&mut application, "200\t");
+        assert_ne!(application.theme().palette[ColourName::Rosewater], before);
+        press(&mut application, "\u{1b}");
+        assert_eq!(application.theme().palette[ColourName::Rosewater], before);
+        assert!(!application.edited().is_modified());
     }
 
     #[test]
