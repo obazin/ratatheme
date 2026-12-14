@@ -2,7 +2,7 @@
 //! applied one at a time. It knows nothing of themes: `application` applies
 //! what it parses.
 
-use crate::colour::{Colour, Oklch};
+use crate::colour::{Channel, Colour, Oklch};
 use crate::palette::Palette;
 
 /// A parameter of the selected colour, in the order Tab visits them.
@@ -127,6 +127,17 @@ impl Field {
                 hue: number()?.rem_euclid(360.0),
                 ..oklch
             }),
+        }
+    }
+}
+
+/// The field that shows an OKLCH component.
+impl From<Channel> for Field {
+    fn from(channel: Channel) -> Self {
+        match channel {
+            Channel::Lightness => Self::Lightness,
+            Channel::Chroma => Self::Chroma,
+            Channel::Hue => Self::Hue,
         }
     }
 }

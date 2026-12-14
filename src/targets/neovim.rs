@@ -85,7 +85,7 @@ pub fn apply(theme: &Theme, commands: &dyn Commands) -> Result<String> {
 /// The Neovim server sockets under `directories`: `nvim.<pid>.0` directly
 /// inside one (Linux's `$XDG_RUNTIME_DIR`), or one level down in
 /// `nvim.<user>/` (macOS's `$TMPDIR`).
-pub fn neovim_sockets(directories: &[PathBuf], user: &str) -> Vec<PathBuf> {
+pub fn sockets(directories: &[PathBuf], user: &str) -> Vec<PathBuf> {
     let is_socket_name = |path: &Path| {
         path.file_name()
             .and_then(|name| name.to_str())
@@ -202,7 +202,7 @@ mod tests {
         let _other_socket = UnixListener::bind(macos.join("other.0")).unwrap();
         std::fs::write(macos.join("nvim.33.0"), "a plain file").unwrap();
 
-        let sockets = neovim_sockets(&[linux.clone(), root.path().join("tmp")], "someone");
+        let sockets = sockets(&[linux.clone(), root.path().join("tmp")], "someone");
         assert_eq!(sockets, [linux.join("nvim.11.0"), macos.join("nvim.22.0")]);
     }
 }

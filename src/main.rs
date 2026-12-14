@@ -40,8 +40,8 @@ enum Command {
         /// The themes to sync, by name or file name [default: all of them]
         themes: Vec<String>,
         /// Only these targets, separated by commas: rex, ghostty, neovim, bat
-        #[arg(long, value_delimiter = ',', value_parser = parse_target)]
-        target: Vec<Target>,
+        #[arg(long = "target", value_delimiter = ',', value_parser = parse_target)]
+        targets: Vec<Target>,
     },
 }
 
@@ -92,11 +92,11 @@ fn run(arguments: Arguments) -> Result<ExitCode> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Sync { themes, target }) => {
-            let targets = if target.is_empty() {
+        Some(Command::Sync { themes, targets }) => {
+            let targets = if targets.is_empty() {
                 config.targets.clone()
             } else {
-                target
+                targets
             };
             let chosen = choose(&store, &themes)?;
             let mut failed = false;

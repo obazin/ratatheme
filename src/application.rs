@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::colour::{Colour, Oklch};
+use crate::colour::{Channel, Colour, Oklch};
 use crate::config::Config;
 use crate::editor::{Field, Form};
 use crate::palette::{ColourName, Palette};
@@ -13,69 +13,6 @@ use crate::preview::PreviewKind;
 use crate::store::Store;
 use crate::targets::{self, Commands, TargetReport};
 use crate::theme::{Appearance, TerminalColours, Theme, slug};
-
-/// The OKLCH component the arrow keys change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Channel {
-    Lightness,
-    Chroma,
-    Hue,
-}
-
-impl Channel {
-    pub const ALL: [Self; 3] = [Self::Lightness, Self::Chroma, Self::Hue];
-
-    /// A small step and, with Shift, a large one.
-    fn steps(self) -> (f64, f64) {
-        match self {
-            Self::Lightness => (0.01, 0.05),
-            Self::Chroma => (0.005, 0.02),
-            Self::Hue => (2.0, 10.0),
-        }
-    }
-
-    fn adjust(self, oklch: Oklch, amount: f64) -> Oklch {
-        match self {
-            Self::Lightness => Oklch {
-                lightness: (oklch.lightness + amount).clamp(0.0, 1.0),
-                ..oklch
-            },
-            Self::Chroma => Oklch {
-                chroma: (oklch.chroma + amount).max(0.0),
-                ..oklch
-            },
-            Self::Hue => Oklch {
-                hue: (oklch.hue + amount).rem_euclid(360.0),
-                ..oklch
-            },
-        }
-    }
-
-    /// The editor field that shows this channel.
-    pub fn field(self) -> Field {
-        match self {
-            Self::Lightness => Field::Lightness,
-            Self::Chroma => Field::Chroma,
-            Self::Hue => Field::Hue,
-        }
-    }
-
-    fn next(self) -> Self {
-        let index = Self::ALL
-            .iter()
-            .position(|channel| *channel == self)
-            .unwrap_or(0);
-        Self::ALL[(index + 1) % Self::ALL.len()]
-    }
-
-    fn previous(self) -> Self {
-        let index = Self::ALL
-            .iter()
-            .position(|channel| *channel == self)
-            .unwrap_or(0);
-        Self::ALL[(index + Self::ALL.len() - 1) % Self::ALL.len()]
-    }
-}
 
 /// What the keyboard is doing.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,7 +89,7 @@ pub struct Application {
     commands: Arc<dyn Commands>,
     themes: Vec<EditedTheme>,
     selected_theme: usize,
-    selected_colour: usize,
+    selected_colour: ColourName,
     channel: Channel,
     mode: Mode,
     preview: PreviewKind,
@@ -160,6 +97,16 @@ pub struct Application {
     adjustment: Option<Adjustment>,
     sync: Option<(String, Receiver<Vec<TargetReport>>)>,
     should_quit: bool,
+}
+
+/// How far an arrow key moves `channel`: a small step and, with Shift, a
+/// large one.
+fn step_sizes(channel: Channel) -> (f64, f64) {
+    match channel {
+        Channel::Lightness => (0.01, 0.05),
+        Channel::Chroma => (0.005, 0.02),
+        Channel::Hue => (2.0, 10.0),
+    }
 }
 
 impl Application {
@@ -190,10 +137,10 @@ impl Application {
             commands,
             themes: edited,
             selected_theme: 0,
-            selected_colour: 0,
+            selected_colour: ColourName::ALL[0],
             channel: Channel::Lightness,
             mode: Mode::Normal,
-            preview: PreviewKind::Code,
+            preview: PreviewKind::Rust,
             status,
             adjustment: None,
             sync: None,
@@ -218,7 +165,7 @@ impl Application {
     }
 
     pub fn selected_colour(&self) -> ColourName {
-        ColourName::ALL[self.selected_colour]
+        self.selected_colour
     }
 
     pub fn channel(&self) -> Channel {
@@ -296,19 +243,21 @@ impl Application {
             KeyCode::Char('q') | KeyCode::Esc => self.quit(),
             KeyCode::Char('j') | KeyCode::Down => self.move_selection(1),
             KeyCode::Char('k') | KeyCode::Up => self.move_selection(-1),
-            KeyCode::Char('g') | KeyCode::Home => self.selected_colour = 0,
-            KeyCode::Char('G') | KeyCode::End => self.selected_colour = ColourName::ALL.len() - 1,
+            KeyCode::Char('g') | KeyCode::Home => self.selected_colour = ColourName::ALL[0],
+            KeyCode::Char('G') | KeyCode::End => {
+                self.selected_colour = ColourName::ALL[ColourName::ALL.len() - 1]
+            }
             KeyCode::Char('h') | KeyCode::Left => self.adjust(-1.0, shifted),
             KeyCode::Char('l') | KeyCode::Right => self.adjust(1.0, shifted),
             KeyCode::Char('H') => self.adjust(-1.0, true),
             KeyCode::Char('L') => self.adjust(1.0, true),
-            KeyCode::Tab => self.channel = self.channel.next(),
-            KeyCode::BackTab => self.channel = self.channel.previous(),
+            KeyCode::Tab => self.channel = self.channel.cycled(1),
+            KeyCode::BackTab => self.channel = self.channel.cycled(-1),
             KeyCode::Enter | KeyCode::Char('#') => self.open_editor(Field::Hex),
-            KeyCode::Char('e') => self.open_editor(self.channel.field()),
+            KeyCode::Char('e') => self.open_editor(Field::from(self.channel)),
             KeyCode::Char(']') => self.switch_theme(1),
             KeyCode::Char('[') => self.switch_theme(-1),
-            KeyCode::Char('1') => self.preview = PreviewKind::Code,
+            KeyCode::Char('1') => self.preview = PreviewKind::Rust,
             KeyCode::Char('2') => self.preview = PreviewKind::Markdown,
             KeyCode::Char('3') => self.preview = PreviewKind::Listing,
             KeyCode::Char('D') => self.derive(),
@@ -434,8 +383,7 @@ impl Application {
     }
 
     fn move_selection(&mut self, offset: isize) {
-        let count = ColourName::ALL.len() as isize;
-        self.selected_colour = (self.selected_colour as isize + offset).rem_euclid(count) as usize;
+        self.selected_colour = self.selected_colour.cycled(offset);
     }
 
     fn switch_theme(&mut self, offset: isize) {
@@ -455,7 +403,7 @@ impl Application {
     }
 
     fn adjust(&mut self, direction: f64, large: bool) {
-        let (small_step, large_step) = self.channel.steps();
+        let (small_step, large_step) = step_sizes(self.channel);
         let amount = direction * if large { large_step } else { small_step };
         let name = self.selected_colour();
         let start = self.selected_oklch();
@@ -618,9 +566,9 @@ impl Application {
     }
 
     /// Waits for a running sync to finish, for tests and for quitting cleanly.
-    pub fn wait_for_sync(&mut self, deadline: std::time::Duration) {
+    pub fn wait_for_sync(&mut self, timeout: std::time::Duration) {
         let start = std::time::Instant::now();
-        while self.sync.is_some() && start.elapsed() < deadline {
+        while self.sync.is_some() && start.elapsed() < timeout {
             self.tick();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }

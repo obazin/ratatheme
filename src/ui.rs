@@ -22,7 +22,6 @@ use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
 
 use crate::application::{Application, Mode, StatusKind};
 use crate::editor::Field;
-use crate::palette::ColourName;
 use crate::preview::{PreviewKind, Previews};
 use crate::style::{self, Chrome};
 
@@ -102,12 +101,7 @@ fn draw_colours(frame: &mut Frame, area: Rect, application: &Application, chrome
         .block(titled_block(" Colours ", chrome))
         .highlight_style(chrome.selected())
         .highlight_symbol("▌");
-    let mut state = ListState::default().with_selected(Some(
-        ColourName::ALL
-            .iter()
-            .position(|name| *name == application.selected_colour())
-            .unwrap_or(0),
-    ));
+    let mut state = ListState::default().with_selected(Some(application.selected_colour().index()));
     frame.render_stateful_widget(list, area, &mut state);
 }
 
@@ -133,13 +127,13 @@ fn editor_lines(application: &Application, chrome: &Chrome, width: usize) -> Vec
         };
         let label_style = if focused {
             chrome.title()
-        } else if form.is_none() && field == application.channel().field() {
-            chrome.focused_channel()
+        } else if form.is_none() && field == Field::from(application.channel()) {
+            chrome.emphasis()
         } else {
             chrome.dim()
         };
         let (value_style, end) = match (focused, selected) {
-            (true, true) => (chrome.focused_channel(), " "),
+            (true, true) => (chrome.emphasis(), " "),
             (true, false) => (chrome.field(), "▏"),
             (false, _) => (chrome.field(), " "),
         };

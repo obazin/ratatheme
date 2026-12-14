@@ -63,7 +63,8 @@ impl Chrome {
             .add_modifier(Modifier::BOLD)
     }
 
-    pub fn focused_channel(&self) -> Style {
+    /// What the keyboard acts on: the focused component or field.
+    pub fn emphasis(&self) -> Style {
         Style::new()
             .fg(self.take(ColourName::Base))
             .bg(self.take(ColourName::Blue))

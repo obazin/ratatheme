@@ -133,8 +133,15 @@ impl ColourName {
         Self::DERIVED.contains(&self)
     }
 
-    fn index(self) -> usize {
+    /// The colour's position in [`ColourName::ALL`].
+    pub fn index(self) -> usize {
         self as usize
+    }
+
+    /// The colour `offset` places along [`ColourName::ALL`], wrapping around.
+    pub fn cycled(self, offset: isize) -> Self {
+        let count = Self::ALL.len() as isize;
+        Self::ALL[(self.index() as isize + offset).rem_euclid(count) as usize]
     }
 }
 
@@ -311,7 +318,10 @@ impl IndexMut<ColourName> for Palette {
 
 /// A table of the 26 names in Catppuccin's order.
 impl Serialize for Palette {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<Output: Serializer>(
+        &self,
+        serializer: Output,
+    ) -> Result<Output::Ok, Output::Error> {
         let mut map = serializer.serialize_map(Some(self.colours.len()))?;
         for (name, colour) in self.iter() {
             map.serialize_entry(name.as_str(), &colour)?;
@@ -321,7 +331,7 @@ impl Serialize for Palette {
 }
 
 impl<'de> Deserialize<'de> for Palette {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<Input: Deserializer<'de>>(deserializer: Input) -> Result<Self, Input::Error> {
         let mut table = BTreeMap::<ColourName, Colour>::deserialize(deserializer)?;
         let missing: Vec<&str> = ColourName::ALL
             .into_iter()
@@ -329,7 +339,7 @@ impl<'de> Deserialize<'de> for Palette {
             .map(ColourName::as_str)
             .collect();
         if !missing.is_empty() {
-            return Err(D::Error::custom(format!(
+            return Err(Input::Error::custom(format!(
                 "the palette lacks {}",
                 missing.join(", ")
             )));

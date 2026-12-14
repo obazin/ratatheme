@@ -211,6 +211,46 @@ impl Oklch {
     }
 }
 
+/// One of the three OKLCH components, which the editor changes one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Lightness,
+    Chroma,
+    Hue,
+}
+
+impl Channel {
+    pub const ALL: [Self; 3] = [Self::Lightness, Self::Chroma, Self::Hue];
+
+    /// `oklch` with this component moved by `amount`, kept in its range.
+    pub fn adjust(self, oklch: Oklch, amount: f64) -> Oklch {
+        match self {
+            Self::Lightness => Oklch {
+                lightness: (oklch.lightness + amount).clamp(0.0, 1.0),
+                ..oklch
+            },
+            Self::Chroma => Oklch {
+                chroma: (oklch.chroma + amount).max(0.0),
+                ..oklch
+            },
+            Self::Hue => Oklch {
+                hue: (oklch.hue + amount).rem_euclid(360.0),
+                ..oklch
+            },
+        }
+    }
+
+    /// The component `offset` places along, wrapping around.
+    pub fn cycled(self, offset: isize) -> Self {
+        let index = Self::ALL
+            .iter()
+            .position(|channel| *channel == self)
+            .unwrap_or(0) as isize;
+        let count = Self::ALL.len() as isize;
+        Self::ALL[(index + offset).rem_euclid(count) as usize]
+    }
+}
+
 /// The encoded channels of an OKLCH colour, or `None` when one falls outside
 /// 0..=1 by more than rounding.
 fn oklch_channels(lightness: f64, chroma: f64, hue: f64) -> Option<[f64; 3]> {
@@ -268,13 +308,16 @@ impl FromStr for Colour {
 }
 
 impl Serialize for Colour {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    fn serialize<Output: Serializer>(
+        &self,
+        serializer: Output,
+    ) -> Result<Output::Ok, Output::Error> {
         serializer.serialize_str(&self.to_hex())
     }
 }
 
 impl<'de> Deserialize<'de> for Colour {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    fn deserialize<Input: Deserializer<'de>>(deserializer: Input) -> Result<Self, Input::Error> {
         let text = String::deserialize(deserializer)?;
         text.parse().map_err(serde::de::Error::custom)
     }

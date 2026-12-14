@@ -15,11 +15,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::config::Paths;
-use crate::store::write_atomically;
+use crate::files::write_atomically;
 use crate::theme::Theme;
 
 pub use bat::render as render_bat_theme;
-pub use neovim::neovim_sockets;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,7 +83,7 @@ impl Commands for SystemCommands {
         directories.sort();
         directories.dedup();
         let user = std::env::var("USER").unwrap_or_default();
-        neovim_sockets(&directories, &user)
+        neovim::sockets(&directories, &user)
     }
 }
 

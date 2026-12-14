@@ -20,17 +20,17 @@ const MARKDOWN_SAMPLE: &str = include_str!("../samples/preview.md");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreviewKind {
-    Code,
+    Rust,
     Markdown,
     Listing,
 }
 
 impl PreviewKind {
-    pub const ALL: [Self; 3] = [Self::Code, Self::Markdown, Self::Listing];
+    pub const ALL: [Self; 3] = [Self::Rust, Self::Markdown, Self::Listing];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Code => "Rust",
+            Self::Rust => "Rust",
             Self::Markdown => "Markdown",
             Self::Listing => "ls -lah",
         }
@@ -65,7 +65,7 @@ impl Previews {
         let current = matches!(&self.last, Some((last_theme, last_kind, _)) if last_theme == theme && *last_kind == kind);
         if !current {
             let preview = match kind {
-                PreviewKind::Code => self.highlight(theme, RUST_SAMPLE, "rs"),
+                PreviewKind::Rust => self.highlight(theme, RUST_SAMPLE, "rs"),
                 PreviewKind::Markdown => self.highlight(theme, MARKDOWN_SAMPLE, "md"),
                 PreviewKind::Listing => listing(theme),
             };
@@ -94,7 +94,7 @@ impl Previews {
                                 Span::styled(
                                     text.trim_end_matches('\n').to_owned(),
                                     style::highlighted(
-                                        Colour::new(foreground.r, foreground.g, foreground.b),
+                                        Colour::from(foreground),
                                         font.contains(FontStyle::BOLD),
                                         font.contains(FontStyle::ITALIC),
                                         font.contains(FontStyle::UNDERLINE),
@@ -118,8 +118,14 @@ fn background_of(bat_theme: &SyntectTheme, theme: &Theme) -> Colour {
     bat_theme
         .settings
         .background
-        .map(|colour| Colour::new(colour.r, colour.g, colour.b))
+        .map(Colour::from)
         .unwrap_or(theme.terminal().background)
+}
+
+impl From<syntect::highlighting::Color> for Colour {
+    fn from(colour: syntect::highlighting::Color) -> Self {
+        Self::new(colour.r, colour.g, colour.b)
+    }
 }
 
 /// What a file's name looks like in GNU `ls --color` with no `LS_COLORS`.
@@ -349,7 +355,7 @@ mod tests {
     fn rust_is_highlighted_with_the_bat_theme() {
         let theme = antarctic_night();
         let mut previews = Previews::default();
-        let preview = previews.render(&theme, PreviewKind::Code).clone();
+        let preview = previews.render(&theme, PreviewKind::Rust).clone();
         assert_eq!(preview.lines.len(), RUST_SAMPLE.lines().count());
         assert_eq!(preview.background, theme.palette[ColourName::Base]);
         // Catppuccin colours keywords mauve.
@@ -363,9 +369,9 @@ mod tests {
     fn a_palette_change_renders_again() {
         let mut theme = antarctic_night();
         let mut previews = Previews::default();
-        let before = previews.render(&theme, PreviewKind::Code).clone();
+        let before = previews.render(&theme, PreviewKind::Rust).clone();
         theme.palette[ColourName::Mauve] = Colour::new(0xff, 0x00, 0x00);
-        let after = previews.render(&theme, PreviewKind::Code);
+        let after = previews.render(&theme, PreviewKind::Rust);
         assert_eq!(
             span_containing(after, "impl").style.fg,
             Some(Color::Rgb(0xff, 0, 0))
