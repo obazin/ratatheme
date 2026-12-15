@@ -79,7 +79,11 @@ A terminal colour is a palette colour by name, or a fixed `#rrggbb`.
 
 ### Colour space
 
-Hex values are written as they are, with no conversion. Rex reads its theme colours and the colours programs send as Display P3, so the same hex value looks the same in Rex, in Neovim and in bat inside it. ratatheme's OKLCH maths reads the values with the sRGB transfer curve, which Display P3 shares.
+Hex values are written as they are, with no conversion, so a colour looks the same everywhere only when every terminal reads hex values in the same colour space. ratatheme's OKLCH maths reads the values with the sRGB transfer curve, which Display P3 shares.
+
+- **Rex** reads its theme colours and the colours programs send as Display P3, so inside Rex a hex value looks the same in the terminal, in Neovim and in bat.
+- **Ghostty** reads them as sRGB unless its configuration sets `window-colorspace = display-p3`. Without that line the same theme looks less saturated in Ghostty than in Rex.
+- **Rex's "Force Theme Palette for Text"** (Settings, or `rex do client.setting.terminal.colors.palette value=false`) replaces every RGB text colour with the nearest of the theme's terminal colours when it is on. Neovim and bat then lose the palette colours the terminal has no slot for: mauve and lavender are drawn in the text colour, peach in yellow, sky in teal, flamingo in pink. Turn it off for Neovim and bat to look as the previews show.
 
 ## Targets
 

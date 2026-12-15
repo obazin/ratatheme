@@ -4,9 +4,10 @@
 //! same on every hue.
 //!
 //! The hex value is never converted between colour spaces. Rex reads both its
-//! theme colours and the colours programs send as Display P3, so the same hex
-//! value looks the same in every target: the maths here treats the numbers
-//! with the sRGB transfer curve, which Display P3 shares.
+//! theme colours and the colours programs send as Display P3, and Ghostty does
+//! too with `window-colorspace = display-p3`, so the same hex value looks the
+//! same in every target (README.md, "Colour space"): the maths here treats the
+//! numbers with the sRGB transfer curve, which Display P3 shares.
 
 mod hls;
 mod oklch;
